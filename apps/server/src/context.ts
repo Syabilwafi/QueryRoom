@@ -1,0 +1,12 @@
+import type { CreateExpressContextOptions } from "@trpc/server/adapters/express";
+import type { Context as ApiContext } from "@WebsiteBasdat/api/context";
+
+import { db } from "./services";
+
+export async function createContext(_opts: CreateExpressContextOptions): Promise<ApiContext> {
+  return {
+    db,
+  };
+}
+
+export type Context = Awaited<ReturnType<typeof createContext>>;

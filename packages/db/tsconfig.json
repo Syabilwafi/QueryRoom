@@ -1,0 +1,6 @@
+{
+  "extends": "@WebsiteBasdat/config/tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true
+  }
+}

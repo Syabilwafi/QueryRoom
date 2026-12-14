@@ -1,0 +1,21 @@
+{
+  "name": "@WebsiteBasdat/api",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@WebsiteBasdat/db": "workspace:*",
+    "@trpc/client": "catalog:",
+    "@trpc/server": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@WebsiteBasdat/config": "workspace:*",
+    "typescript": "catalog:"
+  }
+}

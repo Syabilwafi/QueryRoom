@@ -1,0 +1,3 @@
+{
+  "extends": "@WebsiteBasdat/config/tsconfig.base.json"
+}
