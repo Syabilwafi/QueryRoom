@@ -1,5 +1,6 @@
-import type { Database } from "@WebsiteBasdat/db";
+import type { AuthUser, Database } from "@WebsiteBasdat/db";
 
 export type Context = {
   db: Database;
+  user: AuthUser | null;
 };

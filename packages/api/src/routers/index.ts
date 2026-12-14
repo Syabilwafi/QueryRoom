@@ -1,5 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import {
+  DuplicateEmailError,
+  InvalidCredentialsError,
   getAdminOverview,
   loginUser,
   registerUser,
@@ -57,8 +59,8 @@ export const appRouter = router({
     register: publicProcedure
       .input(
         z.object({
-          email: z.string().email(),
-          fullName: z.string().min(2).max(100),
+          email: z.string().trim().email(),
+          fullName: z.string().trim().min(2).max(100),
           password: z.string().min(8).max(128),
         }),
       )
@@ -66,9 +68,10 @@ export const appRouter = router({
         try {
           return await registerUser(ctx.db, input);
         } catch (err) {
+          if (!(err instanceof DuplicateEmailError)) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
           throw new TRPCError({
             code: "CONFLICT",
-            message: err instanceof Error ? err.message : "Registration failed",
+            message: err.message,
           });
         }
       }),
@@ -76,17 +79,18 @@ export const appRouter = router({
     login: publicProcedure
       .input(
         z.object({
-          email: z.string().email(),
-          password: z.string().min(1),
+          email: z.string().trim().email(),
+          password: z.string().min(1).max(128),
         }),
       )
       .mutation(async ({ ctx, input }) => {
         try {
           return await loginUser(ctx.db, input);
         } catch (err) {
+          if (!(err instanceof InvalidCredentialsError)) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
           throw new TRPCError({
             code: "UNAUTHORIZED",
-            message: err instanceof Error ? err.message : "Invalid credentials",
+            message: err.message,
           });
         }
       }),
@@ -210,6 +214,7 @@ export const appRouter = router({
         }),
       )
       .mutation(async ({ ctx, input }) => {
+        if (ctx.user.id === input.userId) throw new TRPCError({ code: "BAD_REQUEST", message: "You cannot change your own role." });
         const updated = await updateUserRole(ctx.db, input.userId, input.role);
         if (!updated) {
           throw new TRPCError({ code: "NOT_FOUND", message: "User not found" });

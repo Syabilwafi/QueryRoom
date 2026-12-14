@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { loginUser, registerUser } from "@WebsiteBasdat/db";
+import { DuplicateEmailError, InvalidCredentialsError, loginUser, registerUser } from "@WebsiteBasdat/db";
 import { z } from "zod";
 
 import { requireAuth } from "../middleware/auth";
@@ -8,14 +8,14 @@ import { db } from "../services";
 export const authRouter = Router();
 
 const registerSchema = z.object({
-  email: z.string().email("Enter a valid email address."),
+  email: z.string().trim().email("Enter a valid email address."),
   fullName: z.string().trim().min(2, "Full name must be at least 2 characters.").max(100),
   password: z.string().min(8, "Password must be at least 8 characters.").max(128),
 });
 
 const loginSchema = z.object({
-  email: z.string().email("Enter a valid email address."),
-  password: z.string().min(1, "Password is required."),
+  email: z.string().trim().email("Enter a valid email address."),
+  password: z.string().min(1, "Password is required.").max(128),
 });
 
 authRouter.post("/register", async (req, res, next) => {
@@ -31,9 +31,8 @@ authRouter.post("/register", async (req, res, next) => {
     const session = await registerUser(db, parsed.data);
     res.status(201).json({ ok: true, ...session });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Registration failed.";
-    if (msg.includes("already exists")) {
-      res.status(409).json({ ok: false, error: msg });
+    if (err instanceof DuplicateEmailError) {
+      res.status(409).json({ ok: false, error: err.message });
       return;
     }
     next(err);
@@ -53,9 +52,8 @@ authRouter.post("/login", async (req, res, next) => {
     const session = await loginUser(db, parsed.data);
     res.json({ ok: true, ...session });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Invalid email or password.";
-    if (msg.includes("Invalid email or password")) {
-      res.status(401).json({ ok: false, error: msg });
+    if (err instanceof InvalidCredentialsError) {
+      res.status(401).json({ ok: false, error: err.message });
       return;
     }
     next(err);
