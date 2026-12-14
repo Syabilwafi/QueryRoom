@@ -16,6 +16,7 @@
     "db:studio": "turbo run db:studio -F @WebsiteBasdat/db --",
     "db:generate": "turbo run db:generate -F @WebsiteBasdat/db --",
     "db:migrate": "turbo run db:migrate -F @WebsiteBasdat/db --",
+    "db:seed": "turbo run db:seed -F @WebsiteBasdat/db --",
     "env:generate": "varlock codegen --path ./apps/web/ && varlock codegen --path ./apps/server/ && varlock codegen --path ./packages/db/",
     "postinstall": "varlock codegen --path ./apps/web/ && varlock codegen --path ./apps/server/ && varlock codegen --path ./packages/db/"
   },

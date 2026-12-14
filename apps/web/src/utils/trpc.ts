@@ -35,10 +35,14 @@ export function getQueryClient() {
 }
 
 export function makeTRPCClient() {
+  const baseUrl = (process.env.NEXT_PUBLIC_SERVER_URL || "http://localhost:3000").replace(
+    /\/$/,
+    "",
+  );
   return createTRPCClient<AppRouter>({
     links: [
       httpBatchLink({
-        url: `${process.env.NEXT_PUBLIC_SERVER_URL!.replace(/\/$/, "")}/trpc`,
+        url: `${baseUrl}/trpc`,
       }),
     ],
   });
