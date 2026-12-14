@@ -1,0 +1,170 @@
+CAMPUS FESTIVAL DATABASE LAB
+Database final exam · 36 practice problems
+
+Seed 19019 | 72 events | 1,000 students | 4,862 registrations
+PostgreSQL 17+. Use a fresh copy per exercise. Dates and times are local to Jakarta; amounts are IDR.
+SQL tasks specify column order and sort order. Algebra tasks require both an expression and SQL. Lab tasks require SQL plus the requested observations or test evidence.
+
+SCHEMA
+
+track — Festival subject areas.
+  track_id | integer PRIMARY KEY | Track identifier
+  track_name | text NOT NULL UNIQUE | Subject area
+
+venue — Rooms available during the festival.
+  venue_id | integer PRIMARY KEY | Room identifier
+  venue_name | text NOT NULL UNIQUE | Room name
+  seats | integer NOT NULL CHECK (seats > 0) | Physical seat count
+
+student — Synthetic participants, including students who never registered.
+  student_id | integer PRIMARY KEY | Student identifier
+  full_name | text NOT NULL | Display name, may repeat
+  email | text NOT NULL UNIQUE | Fictional contact address
+  program | text NOT NULL | Degree program
+
+event — One scheduled session per row. All timestamps use Jakarta local time.
+  event_id | integer PRIMARY KEY | Session identifier
+  title | text NOT NULL | Session title
+  track_id | integer NOT NULL REFERENCES track(track_id) | Subject area
+  venue_id | integer NOT NULL REFERENCES venue(venue_id) | Assigned room
+  starts_at | timestamp NOT NULL | Local session start
+  capacity | integer NOT NULL CHECK (capacity > 0) | Maximum confirmed registrations
+  fee_idr | integer NOT NULL CHECK (fee_idr >= 0) | Listed fee in rupiah, zero means free
+
+registration — One registration per student and event. Cancelled rows stay in the history.
+  registration_id | integer PRIMARY KEY | Registration identifier
+  event_id | integer NOT NULL REFERENCES event(event_id) | Booked session
+  student_id | integer NOT NULL REFERENCES student(student_id) | Registrant
+  booked_at | timestamp NOT NULL | Original booking time, Jakarta
+  status | text NOT NULL CHECK (status IN ('confirmed','waitlisted','cancelled')) | Current registration state
+  UNIQUE(event_id, student_id)
+
+attendance — One verified check-in per attending registration. An absent row means no check-in.
+  registration_id | integer PRIMARY KEY REFERENCES registration(registration_id) | Registration checked in
+  checked_at | timestamp NOT NULL | Local check-in time
+
+
+ADVANCED SQL QUERY
+
+Q01 · Find the free sessions [Foundation / SQL]
+Return event_id and title for every free event. Sort by event_id.
+
+Q02 · Build the festival timetable [Foundation / SQL]
+Return event_id, title, track_name and venue_name for the six earliest sessions. Break start-time ties by event_id.
+
+Q03 · Count seats still available [Applied / SQL]
+For every event, return event_id and seats_left. Only confirmed registrations occupy seats. Include empty events and sort by event_id.
+
+Q04 · Measure the no-show rate [Applied / SQL]
+For each event with at least one confirmed registration, return event_id and no_show_pct, rounded to one decimal. Use confirmed registrations as the denominator. Sort by event_id.
+
+Q05 · Rank demand within each track [Challenge / SQL]
+Return track_id, event_id, confirmed_count and demand_rank for sessions in the top two distinct confirmed-count tiers of each track. Include ties. Order by track_id, demand_rank, event_id.
+
+Q06 · Reconstruct the daily booking curve [Challenge / SQL]
+For event 4, return booking_day, daily_count and running_total on dates with at least one booking. Count every status. Sort by booking_day.
+
+
+INDEXING
+
+Q07 · Read the index inventory [Foundation / Lab]
+List the public indexes on registration. Identify which constraints created them and whether student_id alone is the leading column of either index.
+
+Q08 · Decide when a scan is cheaper [Foundation / Written]
+The organizer reads all six venue names and seat counts. Should a new B-tree on seats help? Explain the likely scan choice and one cost a new index adds.
+
+Q09 · Index a student booking history [Applied / Lab]
+Find the five latest bookings for student 1 ordered by booked_at DESC, registration_id DESC. Capture EXPLAIN (ANALYZE, BUFFERS) before and after adding one B-tree that supplies both the filter and order.
+
+Q10 · Build a smaller queue index [Applied / Lab]
+Create a partial index for the oldest waitlisted registration in event 4. Break booking-time ties by registration_id. Show the lookup and inspect its plan.
+
+Q11 · Match an expression to an index [Challenge / Lab]
+Support case-insensitive email lookup for S1@CAMPUS.EXAMPLE. Compare plans for lower(email) before and after an expression index. Explain what the original unique constraint guarantees.
+
+Q12 · Choose an index budget [Challenge / Written]
+You may add one index for two recurring reports. A runs 500 times/hour and fetches one student’s latest five bookings. B runs hourly and counts every status across all rows. Propose an index and an experiment to justify it.
+
+
+TRIGGERS & STORED PROCEDURES
+
+Q13 · Distinguish CALL from a trigger [Foundation / Written]
+The registration desk wants an explicit “cancel booking” command and an automatic record of every status change. Assign a PostgreSQL mechanism to each. Which row images are available on UPDATE?
+
+Q14 · Create a cancellation procedure [Foundation / Lab]
+Implement cancel_booking(integer). Cancel a waitlisted registration, reject unknown IDs and other states, then test a success and a second call for the same ID. Use a fresh exercise database.
+
+Q15 · Audit status transitions [Applied / Lab]
+Create a status_audit table and an AFTER UPDATE trigger recording registration ID, old status, new status and change time. Prove a real status change logs one row and a no-op logs none.
+
+Q16 · Reject an invalid check-in [Applied / Lab]
+Guard inserts and registration_id changes on attendance. Accept a check-in only for a confirmed registration. Test an unrecorded confirmed booking and a waitlisted booking.
+
+Q17 · Promote the oldest eligible booking [Challenge / Lab]
+Write promote_one(event_id) for a single registration desk. Promote exactly one oldest waitlisted booking only if a confirmed seat is free. Break ties with registration_id. Demonstrate on event 4 before and after cancelling one confirmed booking without attendance.
+
+Q18 · Make bulk check-in atomic [Challenge / Lab]
+Implement check_in_batch(ids integer[], stamp timestamp) for the desk. Reject empty input, unknown, nonconfirmed, duplicate or previously checked-in IDs. A bad ID must leave zero new rows. Assume a single desk.
+
+
+FUNCTIONAL DEPENDENCY & NORMALIZATION
+
+Q19 · Find a determinant [Foundation / Written]
+Use DeskSheet(S,E,N,T,V,R,B). S = student_id, E = event_id, N = full_name, T = title, V = venue_id, R = venue_name, B = booked_at. Assume exactly the dependencies S → N, E → T V, V → R, S E → B and their logical consequences. Does E determine R? Derive the dependency. Does the same evidence establish R → E?
+
+Q20 · Compute the attribute closure [Foundation / Written]
+Use DeskSheet(S,E,N,T,V,R,B). S = student_id, E = event_id, N = full_name, T = title, V = venue_id, R = venue_name, B = booked_at. Assume exactly the dependencies S → N, E → T V, V → R, S E → B and their logical consequences. Compute {S,E}⁺ and show why {E} alone is not a superkey.
+
+Q21 · Find every candidate key [Applied / Written]
+Use DeskSheet(S,E,N,T,V,R,B). S = student_id, E = event_id, N = full_name, T = title, V = venue_id, R = venue_name, B = booked_at. Assume exactly the dependencies S → N, E → T V, V → R, S E → B and their logical consequences. List all candidate keys and prove both minimality and completeness.
+
+Q22 · Diagnose the spreadsheet anomalies [Applied / Written]
+Use DeskSheet(S,E,N,T,V,R,B). S = student_id, E = event_id, N = full_name, T = title, V = venue_id, R = venue_name, B = booked_at. Assume exactly the dependencies S → N, E → T V, V → R, S E → B and their logical consequences. Assume atomic cells. What is the highest normal form of DeskSheet? Give one update anomaly and one deletion anomaly with concrete festival examples.
+
+Q23 · Decompose the registration desk sheet [Challenge / Written]
+Use DeskSheet(S,E,N,T,V,R,B). S = student_id, E = event_id, N = full_name, T = title, V = venue_id, R = venue_name, B = booked_at. Assume exactly the dependencies S → N, E → T V, V → R, S E → B and their logical consequences. Give a BCNF decomposition, identify a key per relation, and argue losslessness and dependency preservation.
+
+Q24 · Detect a broken dependency in staging [Challenge / SQL]
+Build a CTE combining event_id, venue_id, venue_name from event and venue, plus one extra row for event 1 with the same venue_id and venue_name = Temporary Hall. Return venue_id, name_count for each violation of venue_id → venue_name, ordered by venue_id.
+
+
+RELATIONAL ALGEBRA
+
+Q25 · Select and project [Foundation / Algebra]
+Give set relational algebra and equivalent SQL for the IDs of free events. Sort the SQL result by event_id.
+
+Q26 · Join sessions to their rooms [Foundation / Algebra]
+Give algebra and SQL for distinct (title, venue_name) pairs of events in Studio Biru. Sort by title, venue_name.
+
+Q27 · Find students outside the booking system [Applied / Algebra]
+Using set difference, give algebra and SQL for student IDs with no registration in any state. Sort by student_id.
+
+Q28 · Find the cross-track audience [Applied / Algebra]
+Give algebra and SQL for students confirmed in both Data Science and Product Design. Return distinct student_id, sorted ascending.
+
+Q29 · Cover every required session [Challenge / Algebra]
+Events 1, 2 and 3 form a required series. Use relational division and SQL to return students confirmed in all three, sorted by student_id.
+
+Q30 · Compare two valid execution trees [Challenge / Written]
+Return distinct student IDs confirmed for a free event. Write one algebra tree that joins first and a second that pushes filters and projections down. State why both are equivalent and when early projection is unsafe.
+
+
+QUERY PROCESSING & AUTOMATION
+
+Q31 · Read an actual query plan [Foundation / Lab]
+Run EXPLAIN and EXPLAIN ANALYZE for a count of event 4 registrations. Identify the scan, estimated input rows, observed input rows and the one output row. Which command actually executes the query?
+
+Q32 · Trace a report through PostgreSQL [Foundation / Written]
+Trace SELECT program,count(*) FROM student GROUP BY program from SQL text to the returned rows. Name the main stages and distinguish a logical operation from a physical implementation.
+
+Q33 · Bound a booking-day lookup [Applied / Lab]
+Count bookings on 1 August 2026. Compare booked_at::date with an equivalent half-open timestamp range before and after adding a B-tree on booked_at. Confirm equal counts and inspect both plans.
+
+Q34 · Estimate a join by hand [Applied / Written]
+For this cost model only, event occupies 6 pages and registration occupies 120 pages. A block nested-loop join has 10 buffer pages, uses B−2 pages for each outer chunk, and ignores output writes and caching. Compute read I/Os in both orientations, then choose the outer relation.
+
+Q35 · Refresh a dashboard snapshot [Challenge / Lab]
+Create a materialized view of confirmed bookings per event including zeros. Record event 4, cancel one confirmed booking without attendance, show the stale count, then refresh through a procedure and verify the count falls by one.
+
+Q36 · Automate a rerunnable nightly report [Challenge / Lab]
+Build daily_load(day, booking_count) and a procedure that rebuilds the complete booking-day summary. Run it twice, then verify one row per day and a total equal to registration count. Explain how to schedule it nightly at 01:00 Jakarta and surface failures.

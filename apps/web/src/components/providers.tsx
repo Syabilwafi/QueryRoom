@@ -7,6 +7,7 @@ import { useState } from "react";
 
 import { getQueryClient, makeTRPCClient, TRPCProvider } from "@/utils/trpc";
 
+import { LabProvider } from "./lab-provider";
 import { ThemeProvider } from "./theme-provider";
 
 export default function Providers({ children }: { children: React.ReactNode }) {
@@ -14,10 +15,10 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   const [trpcClient] = useState(makeTRPCClient);
 
   return (
-    <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+    <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} disableTransitionOnChange>
       <QueryClientProvider client={queryClient}>
         <TRPCProvider trpcClient={trpcClient} queryClient={queryClient}>
-          {children}
+          <LabProvider>{children}</LabProvider>
         </TRPCProvider>
         <ReactQueryDevtools />
       </QueryClientProvider>

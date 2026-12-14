@@ -1,23 +1,32 @@
-import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { IBM_Plex_Mono, Inter } from "next/font/google";
 
 import "../index.css";
 import Header from "@/components/header";
 import Providers from "@/components/providers";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const inter = Inter({
+  variable: "--font-inter",
   subsets: ["latin"],
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const ibmPlexMono = IBM_Plex_Mono({
+  variable: "--font-ibm-plex-mono",
+  weight: ["400", "500", "600", "700"],
   subsets: ["latin"],
 });
 
 export const metadata: Metadata = {
-  title: "WebsiteBasdat",
-  description: "WebsiteBasdat",
+  title: {
+    default: "Queryroom · Campus Festival Database Lab",
+    template: "%s · Queryroom",
+  },
+  description:
+    "Work through a student-run festival's bookings, waitlists and check-ins with an interactive PostgreSQL database.",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#202d31",
 };
 
 export default function RootLayout({
@@ -27,12 +36,19 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
+      <body className={`${inter.variable} ${ibmPlexMono.variable} qr-shell antialiased`}>
         <Providers>
-          <div className="grid grid-rows-[auto_1fr] h-svh">
-            <Header />
+          <a className="skip" href="#main">
+            Skip to content
+          </a>
+          <Header />
+          <main id="main" className="qr-main" tabIndex={-1}>
             {children}
-          </div>
+          </main>
+          <footer className="qr-footer">
+            <strong>Queryroom</strong>
+            <span>Campus Festival · Database final practice</span>
+          </footer>
         </Providers>
       </body>
     </html>

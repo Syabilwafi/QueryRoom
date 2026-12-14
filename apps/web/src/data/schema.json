@@ -1,0 +1,147 @@
+{
+  "track": [
+    "Festival subject areas.",
+    [
+      [
+        "track_id",
+        "integer PRIMARY KEY",
+        "Track identifier"
+      ],
+      [
+        "track_name",
+        "text NOT NULL UNIQUE",
+        "Subject area"
+      ]
+    ]
+  ],
+  "venue": [
+    "Rooms available during the festival.",
+    [
+      [
+        "venue_id",
+        "integer PRIMARY KEY",
+        "Room identifier"
+      ],
+      [
+        "venue_name",
+        "text NOT NULL UNIQUE",
+        "Room name"
+      ],
+      [
+        "seats",
+        "integer NOT NULL CHECK (seats > 0)",
+        "Physical seat count"
+      ]
+    ]
+  ],
+  "student": [
+    "Synthetic participants, including students who never registered.",
+    [
+      [
+        "student_id",
+        "integer PRIMARY KEY",
+        "Student identifier"
+      ],
+      [
+        "full_name",
+        "text NOT NULL",
+        "Display name, may repeat"
+      ],
+      [
+        "email",
+        "text NOT NULL UNIQUE",
+        "Fictional contact address"
+      ],
+      [
+        "program",
+        "text NOT NULL",
+        "Degree program"
+      ]
+    ]
+  ],
+  "event": [
+    "One scheduled session per row. All timestamps use Jakarta local time.",
+    [
+      [
+        "event_id",
+        "integer PRIMARY KEY",
+        "Session identifier"
+      ],
+      [
+        "title",
+        "text NOT NULL",
+        "Session title"
+      ],
+      [
+        "track_id",
+        "integer NOT NULL REFERENCES track(track_id)",
+        "Subject area"
+      ],
+      [
+        "venue_id",
+        "integer NOT NULL REFERENCES venue(venue_id)",
+        "Assigned room"
+      ],
+      [
+        "starts_at",
+        "timestamp NOT NULL",
+        "Local session start"
+      ],
+      [
+        "capacity",
+        "integer NOT NULL CHECK (capacity > 0)",
+        "Maximum confirmed registrations"
+      ],
+      [
+        "fee_idr",
+        "integer NOT NULL CHECK (fee_idr >= 0)",
+        "Listed fee in rupiah, zero means free"
+      ]
+    ]
+  ],
+  "registration": [
+    "One registration per student and event. Cancelled rows stay in the history.",
+    [
+      [
+        "registration_id",
+        "integer PRIMARY KEY",
+        "Registration identifier"
+      ],
+      [
+        "event_id",
+        "integer NOT NULL REFERENCES event(event_id)",
+        "Booked session"
+      ],
+      [
+        "student_id",
+        "integer NOT NULL REFERENCES student(student_id)",
+        "Registrant"
+      ],
+      [
+        "booked_at",
+        "timestamp NOT NULL",
+        "Original booking time, Jakarta"
+      ],
+      [
+        "status",
+        "text NOT NULL CHECK (status IN ('confirmed','waitlisted','cancelled'))",
+        "Current registration state"
+      ]
+    ]
+  ],
+  "attendance": [
+    "One verified check-in per attending registration. An absent row means no check-in.",
+    [
+      [
+        "registration_id",
+        "integer PRIMARY KEY REFERENCES registration(registration_id)",
+        "Registration checked in"
+      ],
+      [
+        "checked_at",
+        "timestamp NOT NULL",
+        "Local check-in time"
+      ]
+    ]
+  ]
+}

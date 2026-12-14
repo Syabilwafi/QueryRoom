@@ -4,6 +4,8 @@ import { createTRPCContext } from "@trpc/tanstack-react-query";
 import type { AppRouter } from "@WebsiteBasdat/api/routers/index";
 import { toast } from "sonner";
 
+import { getStoredAuthToken } from "@/lib/api-client";
+
 export const { TRPCProvider, useTRPC, useTRPCClient } = createTRPCContext<AppRouter>();
 
 function makeQueryClient() {
@@ -35,10 +37,18 @@ export function getQueryClient() {
 }
 
 export function makeTRPCClient() {
+  const baseUrl = (process.env.NEXT_PUBLIC_SERVER_URL || "http://localhost:3000").replace(
+    /\/$/,
+    "",
+  );
   return createTRPCClient<AppRouter>({
     links: [
       httpBatchLink({
-        url: `${process.env.NEXT_PUBLIC_SERVER_URL!.replace(/\/$/, "")}/trpc`,
+        url: `${baseUrl}/trpc`,
+        headers() {
+          const token = getStoredAuthToken();
+          return token ? { Authorization: `Bearer ${token}` } : {};
+        },
       }),
     ],
   });
