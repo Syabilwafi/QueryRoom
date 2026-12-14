@@ -1,11 +1,11 @@
 import type { CreateExpressContextOptions } from "@trpc/server/adapters/express";
 import type { Context as ApiContext } from "@WebsiteBasdat/api/context";
-
 import { db } from "./services";
 
-export async function createContext(_opts: CreateExpressContextOptions): Promise<ApiContext> {
+export async function createContext(opts: CreateExpressContextOptions): Promise<ApiContext> {
   return {
     db,
+    user: opts.req.authUser ?? null,
   };
 }
 

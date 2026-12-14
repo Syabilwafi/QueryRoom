@@ -34,6 +34,10 @@ adminRouter.put("/users/:userId/role", async (req, res, next) => {
     }
 
     const userId = req.params.userId ?? "";
+    if (userId === req.authUser!.id) {
+      res.status(400).json({ ok: false, error: "You cannot change your own role." });
+      return;
+    }
     const updated = await updateUserRole(db, userId, parsed.data.role);
     if (!updated) {
       res.status(404).json({ ok: false, error: "User not found." });

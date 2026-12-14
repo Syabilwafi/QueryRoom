@@ -28,7 +28,10 @@ export function createPool(env: DatabaseConfig): Pool {
 export function createDb(env: DatabaseConfig) {
   const pool = createPool(env);
   const db = drizzle({ client: pool, relations });
-  return Object.assign(db, { $pool: pool });
+  const sandboxUrl = process.env.SANDBOX_DATABASE_URL;
+  const sandboxPool = sandboxUrl && sandboxUrl !== env.DATABASE_URL
+    ? createPool({ DATABASE_URL: sandboxUrl }) : null;
+  return Object.assign(db, { $pool: pool, $sandboxPool: sandboxPool });
 }
 
 export type Database = ReturnType<typeof createDb>;

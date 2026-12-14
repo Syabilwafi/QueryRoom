@@ -56,9 +56,8 @@ app.use("/api/sql", sqlRouter);
 app.use("/api/progress", progressRouter);
 
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  console.error("Unhandled API error:", err);
-  const message = err instanceof Error ? err.message : "Internal server error";
-  res.status(500).json({ ok: false, error: message });
+  console.error("Unhandled API error:", err instanceof Error ? err.name : "Unknown error");
+  res.status(500).json({ ok: false, error: "Internal server error" });
 });
 
 const port = Number(process.env.PORT) || 3000;
@@ -69,7 +68,7 @@ const server = app.listen(port, () => {
 function shutdown(signal: string) {
   console.log(`Received ${signal}, shutting down gracefully...`);
   server.close(() => {
-    void db.$pool.end().finally(() => process.exit(0));
+    void Promise.all([db.$pool.end(), db.$sandboxPool?.end()]).finally(() => process.exit(0));
   });
 }
 

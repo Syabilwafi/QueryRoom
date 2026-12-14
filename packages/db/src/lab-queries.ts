@@ -200,9 +200,12 @@ export async function executeSandboxedSql(
     };
   }
 
-  const client = await db.$pool.connect();
+  if (!db.$sandboxPool) return { ok: false, message: "Server SQL needs a separate practice database. Use Browser PGlite or configure SANDBOX_DATABASE_URL." };
+  const client = await db.$sandboxPool.connect();
   let rolledBack = false;
   try {
+    const isolation = await client.query("SELECT to_regclass('public.app_users') IS NULL AND to_regclass('public.lab_progress') IS NULL AS isolated");
+    if (!isolation.rows[0]?.isolated) return { ok: false, message: "Select a practice database without account or progress tables." };
     await client.query("BEGIN");
     await client.query("SET LOCAL search_path = public");
     await client.query("SET LOCAL TIME ZONE 'UTC'");
@@ -252,7 +255,7 @@ export async function executeSandboxedSql(
     if (!rolledBack) {
       await client.query("ROLLBACK").catch(() => undefined);
     }
-    client.release();
+    client.release(true);
   }
 }
 

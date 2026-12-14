@@ -49,19 +49,22 @@ export interface ApiProgressPayload {
   notes: Record<number, string>;
 }
 
-const TOKEN_STORAGE_KEY = "queryroom.authToken.v1";
+export const SESSION_EXPIRED_EVENT = "queryroom:session-expired";
+let memoryToken: string | null = null;
+export const TOKEN_STORAGE_KEY = "queryroom.authToken.v1";
 
 export function getStoredAuthToken(): string | null {
   try {
     return typeof window !== "undefined" ? localStorage.getItem(TOKEN_STORAGE_KEY) : null;
   } catch {
-    return null;
+    return memoryToken;
   }
 }
 
 export function setStoredAuthToken(token: string | null) {
   try {
     if (typeof window === "undefined") return;
+    memoryToken = token;
     if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
     else localStorage.removeItem(TOKEN_STORAGE_KEY);
   } catch {
@@ -74,9 +77,8 @@ export function getApiBaseUrl(): string {
   return raw.replace(/\/$/, "");
 }
 
-function buildHeaders(extra?: Record<string, string>): HeadersInit {
+function buildHeaders(token: string | null, extra?: Record<string, string>): HeadersInit {
   const headers: Record<string, string> = { ...extra };
-  const token = getStoredAuthToken();
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
   if (anonKey) {
@@ -84,8 +86,6 @@ function buildHeaders(extra?: Record<string, string>): HeadersInit {
   }
   if (token) {
     headers.Authorization = `Bearer ${token}`;
-  } else if (anonKey) {
-    headers.Authorization = `Bearer ${anonKey}`;
   }
 
   return headers;
@@ -93,19 +93,20 @@ function buildHeaders(extra?: Record<string, string>): HeadersInit {
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const url = `${getApiBaseUrl()}${path}`;
+  const token = getStoredAuthToken();
   const res = await fetch(url, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(20000),
     ...init,
-    headers: buildHeaders(init?.headers as Record<string, string> | undefined),
+    headers: buildHeaders(token, init?.headers as Record<string, string> | undefined),
   });
   if (!res.ok) {
-    const raw = await res.text().catch(() => "");
-    try {
-      const parsed = JSON.parse(raw) as { error?: string; message?: string };
-      throw new Error(parsed.error || parsed.message || `API error ${res.status}`);
-    } catch (err) {
-      if (err instanceof Error && err.message !== raw) throw err;
-      throw new Error(raw || `API error ${res.status}`);
+    if (res.status === 401 && token && token === getStoredAuthToken() && path !== "/api/auth/login" && path !== "/api/auth/register") {
+      setStoredAuthToken(null);
+      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
     }
+    const payload = await res.json().catch(() => null);
+    throw new Error(payload?.error || payload?.message || `API request failed (${res.status})`);
   }
   return (await res.json()) as T;
 }
@@ -195,7 +196,7 @@ export async function fetchAdminOverview(): Promise<{
 export async function updateAdminUserRole(
   userId: string,
   role: UserRole,
-): Promise<{ ok: boolean; user: AuthUser }> {
+): Promise<{ ok: boolean; user: Pick<AdminUserSummary, "userId" | "email" | "fullName" | "role"> }> {
   return apiFetch(`/api/admin/users/${encodeURIComponent(userId)}/role`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },

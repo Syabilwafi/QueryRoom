@@ -82,7 +82,7 @@ export const attendance = pgTable("attendance", {
   checkedAt: timestamp("checked_at", { mode: "string" }).notNull(),
 });
 
-export const labProgress = pgTable(
+export const labProgress = pgTable.withRLS(
   "lab_progress",
   {
     workspaceId: text("workspace_id").notNull(),
@@ -97,7 +97,7 @@ export const labProgress = pgTable(
   (table) => [primaryKey({ columns: [table.workspaceId, table.problemId] })],
 );
 
-export const appUsers = pgTable(
+export const appUsers = pgTable.withRLS(
   "app_users",
   {
     userId: text("user_id").primaryKey(),

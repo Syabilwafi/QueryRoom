@@ -31,6 +31,8 @@ const LIST_TABLES_SQL =
 
 const dbUrl = Deno.env.get("SUPABASE_DB_URL") || Deno.env.get("DATABASE_URL") || "";
 const pool = dbUrl ? new Pool(dbUrl, 5, true) : null;
+const sandboxUrl = Deno.env.get("SANDBOX_DATABASE_URL");
+const sandboxPool = sandboxUrl && sandboxUrl !== dbUrl ? new Pool(sandboxUrl, 5, true) : null;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
@@ -114,10 +116,8 @@ async function hmacSha256(keyBytes: Uint8Array, message: string): Promise<Uint8A
 
 async function getAuthSecret(): Promise<string> {
   const configured = Deno.env.get("AUTH_SECRET");
-  if (configured && configured.length >= 16) return configured;
-  const seed = dbUrl || "campus-festival-dev-secret";
-  const digest = await hmacSha256(textEncoder.encode("queryroom-auth-key"), seed);
-  return toHex(digest);
+  if (!configured || configured.length < 32) throw new Error("Configure AUTH_SECRET with at least 32 characters.");
+  return configured;
 }
 
 async function hashPassword(password: string): Promise<string> {
@@ -202,7 +202,7 @@ async function verifyAuthToken(token: string): Promise<AuthUser | null> {
       role?: string;
       exp?: number;
     };
-    if (!parsed.sub || !parsed.email || !parsed.exp || parsed.exp < Math.floor(Date.now() / 1000)) {
+    if (!parsed.sub || !parsed.email || !parsed.exp || parsed.exp <= Math.floor(Date.now() / 1000)) {
       return null;
     }
     return {
@@ -214,14 +214,6 @@ async function verifyAuthToken(token: string): Promise<AuthUser | null> {
   } catch {
     return null;
   }
-}
-
-function isAdminEmail(email: string): boolean {
-  const list = (Deno.env.get("ADMIN_EMAILS") || "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-  return list.includes(email.toLowerCase());
 }
 
 async function resolveAuthUser(req: Request): Promise<AuthUser | null> {
@@ -254,7 +246,7 @@ async function resolveAuthUser(req: Request): Promise<AuthUser | null> {
       client.release();
     }
   }
-  return localUser;
+  return null;
 }
 
 function commandToSQL(line: string): string {
@@ -334,8 +326,8 @@ async function runSandboxedSql(
   rawQuery: string,
   expectedOutput?: { columns: string[]; rows: string[][] },
 ) {
-  if (!pool) {
-    return { ok: false, message: "SUPABASE_DB_URL is not configured." };
+  if (!sandboxPool) {
+    return { ok: false, message: "Server SQL needs a separate practice database. Use Browser PGlite or configure SANDBOX_DATABASE_URL." };
   }
   let query: string;
   try {
@@ -348,9 +340,11 @@ async function runSandboxedSql(
     return { ok: false, message: "Transaction commit statements are disabled in the shared sandbox." };
   }
 
-  const client = await pool.connect();
+  const client = await sandboxPool.connect();
   let rolledBack = false;
   try {
+    const isolation = await client.queryObject<{ isolated: boolean }>("SELECT to_regclass('public.app_users') IS NULL AND to_regclass('public.lab_progress') IS NULL AS isolated");
+    if (!isolation.rows[0]?.isolated) return { ok: false, message: "Select a practice database without account or progress tables." };
     await client.queryArray("BEGIN");
     await client.queryArray("SET LOCAL search_path = public");
     await client.queryArray("SET LOCAL TIME ZONE 'UTC'");
@@ -390,7 +384,7 @@ function normalizePath(url: URL): string {
   return (
     url.pathname
       .replace(/^\/functions\/v1\/api/, "")
-      .replace(/^\/api(?=\/|$)/, "") || "/"
+      .replace(/^(?:\/api(?=\/|$))+/, "") || "/"
   );
 }
 
@@ -428,7 +422,7 @@ Deno.serve(async (req: Request) => {
       const email = (body.email || "").trim().toLowerCase();
       const fullName = (body.fullName || "").trim();
       const password = body.password || "";
-      if (!email.includes("@") || fullName.length < 2 || password.length < 8) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || fullName.length < 2 || fullName.length > 100 || password.length < 8 || password.length > 128) {
         return json(
           req,
           { ok: false, error: "Valid email, full name (2+ chars), and password (8+ chars) required." },
@@ -438,22 +432,14 @@ Deno.serve(async (req: Request) => {
 
       const client = await pool.connect();
       try {
-        const existing = await client.queryObject<{ user_id: string }>(
-          "SELECT user_id FROM public.app_users WHERE email = $1 LIMIT 1",
-          [email],
-        );
-        if (existing.rows.length > 0) {
-          return json(req, { ok: false, error: "An account with this email already exists." }, 409);
-        }
-        const userId = crypto.randomUUID();
-        const role: UserRole = isAdminEmail(email) ? "instructor" : "student";
-        const passwordHash = await hashPassword(password);
-        await client.queryArray(
-          "INSERT INTO public.app_users (user_id, email, full_name, password_hash, role) VALUES ($1, $2, $3, $4, $5)",
-          [userId, email, fullName, passwordHash, role],
-        );
-        const user: AuthUser = { id: userId, email, fullName, role };
+        const user: AuthUser = { id: crypto.randomUUID(), email, fullName, role: "student" };
         const token = await signAuthToken(user);
+        const passwordHash = await hashPassword(password);
+        const inserted = await client.queryArray(
+          "INSERT INTO public.app_users (user_id, email, full_name, password_hash, role) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (email) DO NOTHING RETURNING user_id",
+          [user.id, email, fullName, passwordHash, user.role],
+        );
+        if (!inserted.rows.length) return json(req, { ok: false, error: "An account with this email already exists." }, 409);
         return json(req, { ok: true, token, user }, 201);
       } finally {
         client.release();
@@ -560,6 +546,7 @@ Deno.serve(async (req: Request) => {
       }
       if (!pool) return json(req, { ok: false, error: "Database unavailable" }, 503);
       const userId = decodeURIComponent(adminRoleMatch[1]!);
+      if (authUser.id === userId) return json(req, { ok: false, error: "You cannot change your own role." }, 400);
       const body = (await req.json()) as { role?: string };
       if (body.role !== "student" && body.role !== "instructor") {
         return json(req, { ok: false, error: "Invalid role." }, 400);
@@ -789,7 +776,7 @@ Deno.serve(async (req: Request) => {
   } catch (err) {
     return json(
       req,
-      { ok: false, error: err instanceof Error ? err.message : "Internal server error" },
+      { ok: false, error: "Internal server error" },
       500,
     );
   }

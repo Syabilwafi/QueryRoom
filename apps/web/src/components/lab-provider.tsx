@@ -4,16 +4,19 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 
 import {
   type AuthUser,
+  type AuthSessionResponse,
+  TOKEN_STORAGE_KEY,
+  SESSION_EXPIRED_EVENT,
   checkApiHealth,
   executeApiSql,
-  fetchApiProgress,
   fetchCurrentUser,
   getStoredAuthToken,
   loginAccount,
   registerAccount,
-  saveApiProgress,
   setStoredAuthToken,
 } from "@/lib/api-client";
+import { useQueryClient } from "@tanstack/react-query";
+import { useWorkspaceProgress } from "./use-workspace-progress";
 import {
   commandToSQL,
   getEngineConfig,
@@ -21,14 +24,6 @@ import {
   type QueryResultSet,
   type WorkerResponse,
 } from "@/lib/pglite-engine";
-
-const STORAGE_KEY = "queryroom.19019.v1";
-
-interface StoredMemory {
-  done: Record<number, boolean>;
-  draft: Record<number, string>;
-  notes: Record<number, string>;
-}
 
 export interface PracticeFilters {
   topic: number;
@@ -92,12 +87,77 @@ const LabContext = createContext<LabContextValue | null>(null);
 const TerminalContext = createContext<TerminalContextValue | null>(null);
 
 export function LabProvider({ children }: { children: React.ReactNode }) {
-  const [memory, setMemory] = useState<StoredMemory>({ done: {}, draft: {}, notes: {} });
-  const [hydrated, setHydrated] = useState(false);
-  const [storageStatus, setStorageStatus] = useState<"local" | "session">("local");
   const [apiConnected, setApiConnected] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const queryClient = useQueryClient();
+  const generation = useRef(0);
+
+  const reset = useCallback(() => {
+    generation.current++;
+    queryClient.clear();
+    setUser(null);
+  }, [queryClient]);
+
+  useEffect(() => {
+    let active = true;
+    const restore = async () => {
+      reset();
+      const version = generation.current;
+      const token = getStoredAuthToken();
+      setAuthLoading(Boolean(token));
+      if (!token) return;
+      try {
+        const { user: restored } = await fetchCurrentUser();
+        if (active && generation.current === version && token === getStoredAuthToken()) setUser(restored);
+      } catch {
+        // A rejected token triggers the expiry event. Connection errors keep it for a retry.
+      } finally {
+        if (active && generation.current === version) setAuthLoading(false);
+      }
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (!event.key || event.key === TOKEN_STORAGE_KEY) void restore();
+    };
+    const onExpired = () => { reset(); setAuthLoading(false); };
+    void restore();
+    void checkApiHealth().then((h) => {
+      if (active) setApiConnected(h.ok && h.database === "connected");
+    }).catch(() => { if (active) setApiConnected(false); });
+    window.addEventListener("storage", onStorage);
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => {
+      active = false;
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    };
+  }, [reset]);
+
+  const acceptSession = async (request: Promise<AuthSessionResponse>) => {
+    const version = ++generation.current;
+    const session = await request;
+    if (version !== generation.current) throw new Error("Your session changed. Please try again.");
+    queryClient.clear();
+    setStoredAuthToken(session.token);
+    setUser(session.user);
+    setApiConnected(true);
+    setAuthLoading(false);
+    return session.user;
+  };
+  const auth = {
+    apiConnected, user, authLoading,
+    signIn: (email: string, password: string) => acceptSession(loginAccount({ email, password })),
+    signUp: (email: string, fullName: string, password: string) => acceptSession(registerAccount({ email, fullName, password })),
+    signOut: () => { setStoredAuthToken(null); reset(); setAuthLoading(false); },
+  };
+  return <WorkspaceProvider key={user?.id ?? "guest"} auth={auth}>{children}</WorkspaceProvider>;
+}
+
+type AuthState = Pick<LabContextValue, "apiConnected" | "user" | "authLoading" | "signIn" | "signUp" | "signOut">;
+
+function WorkspaceProvider({ auth, children }: { auth: AuthState; children: React.ReactNode }) {
+  const { user } = auth;
+  const { memory, storageStatus, updateMemory } = useWorkspaceProgress(user?.id);
   const [engineMode, setEngineMode] = useState<EngineMode>("pglite");
   const [filters, setFilters] = useState<PracticeFilters>({
     topic: -1,
@@ -109,168 +169,6 @@ export function LabProvider({ children }: { children: React.ReactNode }) {
 
   const userRef = useRef<AuthUser | null>(null);
   userRef.current = user;
-  const pendingSyncIdsRef = useRef<Set<number>>(new Set());
-  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latestMemoryRef = useRef<StoredMemory>(memory);
-  latestMemoryRef.current = memory;
-
-  const syncRemoteProgressForUser = useCallback(async (userId: string) => {
-    try {
-      const remote = await fetchApiProgress(userId);
-      setMemory((prev) => {
-        const merged: StoredMemory = {
-          done: { ...remote.done, ...prev.done },
-          draft: { ...remote.draft, ...prev.draft },
-          notes: { ...remote.notes, ...prev.notes },
-        };
-        try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
-        } catch {
-          // ignore storage errors
-        }
-        return merged;
-      });
-    } catch {
-      // ignore remote sync error if table isn't initialized yet
-    }
-  }, []);
-
-  useEffect(() => {
-    let localMemory: StoredMemory = { done: {}, draft: {}, notes: {} };
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<StoredMemory>;
-        localMemory = {
-          done: parsed.done || {},
-          draft: parsed.draft || {},
-          notes: parsed.notes || {},
-        };
-      }
-    } catch {
-      setStorageStatus("session");
-    }
-    setMemory(localMemory);
-    setHydrated(true);
-
-    let active = true;
-    checkApiHealth()
-      .then(async (health) => {
-        if (!active) return;
-        const connected = Boolean(health.ok && health.database === "connected");
-        setApiConnected(connected);
-        if (!connected) {
-          setAuthLoading(false);
-          return;
-        }
-
-        const token = getStoredAuthToken();
-        if (!token) {
-          setAuthLoading(false);
-          return;
-        }
-
-        try {
-          const me = await fetchCurrentUser();
-          if (!active) return;
-          setUser(me.user);
-          await syncRemoteProgressForUser(me.user.id);
-        } catch {
-          setStoredAuthToken(null);
-          if (active) setUser(null);
-        } finally {
-          if (active) setAuthLoading(false);
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setApiConnected(false);
-          setAuthLoading(false);
-        }
-      });
-
-    return () => {
-      active = false;
-      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-    };
-  }, [syncRemoteProgressForUser]);
-
-  const signIn = useCallback(
-    async (email: string, password: string) => {
-      const session = await loginAccount({ email, password });
-      setStoredAuthToken(session.token);
-      setUser(session.user);
-      setApiConnected(true);
-      await syncRemoteProgressForUser(session.user.id);
-      return session.user;
-    },
-    [syncRemoteProgressForUser],
-  );
-
-  const signUp = useCallback(
-    async (email: string, fullName: string, password: string) => {
-      const session = await registerAccount({ email, fullName, password });
-      setStoredAuthToken(session.token);
-      setUser(session.user);
-      setApiConnected(true);
-      await syncRemoteProgressForUser(session.user.id);
-      return session.user;
-    },
-    [syncRemoteProgressForUser],
-  );
-
-  const signOut = useCallback(() => {
-    setStoredAuthToken(null);
-    setUser(null);
-    setEngineMode("pglite");
-  }, []);
-
-  const persist = useCallback((next: StoredMemory) => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      setStorageStatus("session");
-    }
-  }, []);
-
-  const scheduleRemoteSync = useCallback(
-    (problemId: number) => {
-      const activeUser = userRef.current;
-      if (!apiConnected || !activeUser) return;
-      pendingSyncIdsRef.current.add(problemId);
-      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-      syncTimerRef.current = setTimeout(() => {
-        const currentUser = userRef.current;
-        if (!currentUser) return;
-        const ids = Array.from(pendingSyncIdsRef.current);
-        pendingSyncIdsRef.current.clear();
-        const mem = latestMemoryRef.current;
-        const entries = ids.map((id) => ({
-          problemId: id,
-          completed: Boolean(mem.done[id]),
-          draftSql: mem.draft[id] ?? "",
-          notes: mem.notes[id] ?? "",
-        }));
-        void saveApiProgress(currentUser.id, entries).catch(() => undefined);
-      }, 600);
-    },
-    [apiConnected],
-  );
-
-  const updateMemory = useCallback(
-    (problemId: number, updater: (prev: StoredMemory) => StoredMemory) => {
-      setMemory((prev) => {
-        const next = updater(prev);
-        if (hydrated) {
-          persist(next);
-        }
-        return next;
-      });
-      scheduleRemoteSync(problemId);
-    },
-    [hydrated, persist, scheduleRemoteSync],
-  );
-
   const toggleDone = useCallback(
     (id: number) => {
       updateMemory(id, (prev) => ({
@@ -515,12 +413,7 @@ export function LabProvider({ children }: { children: React.ReactNode }) {
         draft: memory.draft,
         notes: memory.notes,
         storageStatus,
-        apiConnected,
-        user,
-        authLoading,
-        signIn,
-        signUp,
-        signOut,
+        ...auth,
         engineMode,
         setEngineMode,
         toggleDone,
