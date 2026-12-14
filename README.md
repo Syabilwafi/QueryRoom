@@ -1,4 +1,4 @@
-# WebsiteBasdat
+# QueryRoom
 
 This project was created with [Better-T-Stack](https://github.com/AmanVarshney01/create-better-t-stack), a modern TypeScript stack that combines Next.js, Express, TRPC, and more.
 
@@ -64,7 +64,7 @@ npx shadcn@latest add accordion dialog popover sheet table -c packages/ui
 Import shared components like this:
 
 ```tsx
-import { Button } from "@WebsiteBasdat/ui/components/button";
+import { Button } from "@QueryRoom/ui/components/button";
 ```
 
 ### Add app-specific blocks
@@ -84,7 +84,7 @@ Run standalone Node/Bun tools that use Varlock from the owning app directory so 
 ## Project Structure
 
 ```
-WebsiteBasdat/
+QueryRoom/
 ├── apps/
 │   ├── web/         # Frontend application (Next.js)
 │   └── server/      # Backend API (Express, TRPC)
