@@ -1,19 +1,43 @@
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { appRouter } from "@WebsiteBasdat/api/routers/index";
 import cors from "cors";
-import express from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
 
 import { createContext } from "./context";
 import { ENV } from "./env.server";
+import { attachAuth } from "./middleware/auth";
+import { adminRouter } from "./routes/admin";
+import { authRouter } from "./routes/auth";
+import { databaseRouter } from "./routes/database";
+import { healthRouter } from "./routes/health";
+import { problemsRouter } from "./routes/problems";
+import { progressRouter } from "./routes/progress";
+import { sqlRouter } from "./routes/sql";
+import { db } from "./services";
+
+const allowedOrigins = ENV.CORS_ORIGIN.split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 
 const app = express();
+app.set("trust proxy", 1);
 
 app.use(
   cors({
-    origin: ENV.CORS_ORIGIN,
-    methods: ["GET", "POST", "OPTIONS"],
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes("*") || allowedOrigins.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error(`Origin ${origin} not allowed by CORS`));
+    },
+    methods: ["GET", "POST", "PUT", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "apikey", "x-client-info"],
   }),
 );
+
+app.use(express.json({ limit: "1mb" }));
+app.use(attachAuth);
 
 app.use(
   "/trpc",
@@ -23,12 +47,31 @@ app.use(
   }),
 );
 
-app.use(express.json());
+app.use("/", healthRouter);
+app.use("/api/auth", authRouter);
+app.use("/api/admin", adminRouter);
+app.use("/api/database", databaseRouter);
+app.use("/api/problems", problemsRouter);
+app.use("/api/sql", sqlRouter);
+app.use("/api/progress", progressRouter);
 
-app.get("/", (_req, res) => {
-  res.status(200).send("OK");
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  console.error("Unhandled API error:", err);
+  const message = err instanceof Error ? err.message : "Internal server error";
+  res.status(500).json({ ok: false, error: message });
 });
 
-app.listen(3000, () => {
-  console.log("Server is running on http://localhost:3000");
+const port = Number(process.env.PORT) || 3000;
+const server = app.listen(port, () => {
+  console.log(`Server is running on http://localhost:${port}`);
 });
+
+function shutdown(signal: string) {
+  console.log(`Received ${signal}, shutting down gracefully...`);
+  server.close(() => {
+    void db.$pool.end().finally(() => process.exit(0));
+  });
+}
+
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
